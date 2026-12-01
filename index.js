@@ -192,7 +192,9 @@ async function startPairingSession(sessionId, phone, mode, reconnectAttempts = 0
   if (!fs.existsSync(sessionDir)) fs.mkdirSync(sessionDir, { recursive: true })
 
   const { state, saveCreds } = await useMultiFileAuthState(sessionDir)
-  const { version } = await fetchLatestBaileysVersion()
+  // Pin the current WhatsApp Web protocol version from the upstream Baileys defaults.
+  // The bundled rc.9 default is stale and can trigger WhatsApp 405 Connection Failure.
+  const version = [2, 3000, 1043857760]
 
   console.log(`[${sessionId}] 🚀 Starting socket (${mode} mode)${phone ? ' +' + phone : ''}`)
 
@@ -206,7 +208,8 @@ async function startPairingSession(sessionId, phone, mode, reconnectAttempts = 0
       creds: state.creds,
       keys: makeCacheableSignalKeyStore(state.keys, pino({ level: process.env.BAILEYS_LOG_LEVEL || 'info' })),
     },
-    browser: ['Ubuntu', 'Chrome', '20.0.04'],
+    // Match the current upstream Baileys macOS Chrome browser profile.
+    browser: ['Mac OS', 'Chrome', '14.4.1'],
     markOnlineOnConnect: false,
     defaultQueryTimeoutMs: 60000,
     connectTimeoutMs: 60000,
