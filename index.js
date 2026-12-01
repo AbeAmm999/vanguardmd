@@ -83,6 +83,14 @@ app.get('/events', (req, res) => {
   if (!sseClients.has(sessionId)) sseClients.set(sessionId, [])
   sseClients.get(sessionId).push(res)
 
+  // Replay a result if it was generated just before EventSource connected.
+  const existingSession = activeSessions.get(sessionId)
+  if (existingSession?.code) {
+    res.write(`data: ${JSON.stringify({ code: existingSession.code })}\\n\\n`)
+  } else if (existingSession?.paired) {
+    res.write(`data: ${JSON.stringify({ status: 'paired' })}\\n\\n`)
+  }
+
   const keepAlive = setInterval(() => res.write(': ping\n\n'), 20000)
 
   req.on('close', () => {
