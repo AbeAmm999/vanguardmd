@@ -229,28 +229,46 @@ async function startPairingSession(sessionId, phone, mode) {
   activeSessions.set(sessionId, session)
   pendingSessions.delete(sessionId)
 
-  // ── Pairing code request only for md/max (not QR-based modes) ──
-  if (!isQrMode(mode)) {
-    setTimeout(async () => {
-      if (session.pairingRequested || session.paired || state.creds.registered) return
+  // Pairing-code generation is started only after Baileys reports
+  // that its websocket is connecting. Calling requestPairingCode
+  // on a fixed timer can race socket initialization and fail.
+  let pairingCodeAttempts = 0
+  let pairingCodeInFlight = false
+  const requestPairingCode = async () => {
+    if (isQrMode(mode) || session.pairingRequested || session.paired ||
+        state.creds.registered || pairingCodeInFlight || session.codeGenerated) return
+    pairingCodeInFlight = true
+    pairingCodeAttempts += 1
+    try {
+      await delay(1500)
+      if (session.paired || state.creds.registered || session.codeGenerated) return
+      let code = await sock.requestPairingCode(phone)
+      if (!code) throw new Error('WhatsApp returned an empty pairing code')
+      code = code.match(/.{1,4}/g)?.join('-') || code
+      session.code = code
+      session.codeGenerated = true
       session.pairingRequested = true
-
-      try {
-        let code = await sock.requestPairingCode(phone)
-        code = code?.match(/.{1,4}/g)?.join('-') || code
-        session.code = code
-        session.codeGenerated = true
-        console.log(`[${sessionId}] ✅ Pairing code: ${code}`)
-        sendToClients(sessionId, { code })
-      } catch (err) {
-        session.pairingRequested = false
-        sendToClients(sessionId, { error: 'Could not get pairing code' })
+      console.log(`[${sessionId}] Pairing code generated successfully`)
+      sendToClients(sessionId, { code })
+    } catch (err) {
+      console.error(`[${sessionId}] Pairing-code attempt ${pairingCodeAttempts} failed: ${err?.message || 'unknown error'}`)
+      if (pairingCodeAttempts < 3 && !session.paired) {
+        pairingCodeInFlight = false
+        setTimeout(requestPairingCode, 2000)
+        return
       }
-    }, 3000)
+      sendToClients(sessionId, { error: 'WhatsApp could not generate a pairing code. Check the number including country code and try again.' })
+    } finally {
+      if (pairingCodeAttempts >= 3 || session.codeGenerated) pairingCodeInFlight = false
+    }
   }
 
   sock.ev.on('connection.update', async (update) => {
     const { connection, lastDisconnect, qr } = update
+
+    if (!isQrMode(mode) && connection === 'connecting') {
+      requestPairingCode()
+    }
 
     // ── QR capture for qr and qr-max ──
     if (qr && isQrMode(mode)) {
