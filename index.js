@@ -86,9 +86,9 @@ app.get('/events', (req, res) => {
   // Replay a result if it was generated just before EventSource connected.
   const existingSession = activeSessions.get(sessionId)
   if (existingSession?.code) {
-    res.write(`data: ${JSON.stringify({ code: existingSession.code })}\\n\\n`)
+    res.write(`data: ${JSON.stringify({ code: existingSession.code })}\n\n`)
   } else if (existingSession?.paired) {
-    res.write(`data: ${JSON.stringify({ status: 'paired' })}\\n\\n`)
+    res.write(`data: ${JSON.stringify({ status: 'paired' })}\n\n`)
   }
 
   const keepAlive = setInterval(() => res.write(': ping\n\n'), 20000)
@@ -200,11 +200,11 @@ async function startPairingSession(sessionId, phone, mode, reconnectAttempts = 0
 
   const sock = makeWASocket({
     version,
-    logger: pino({ level: 'silent' }),
+    logger: pino({ level: process.env.BAILEYS_LOG_LEVEL || 'info' }),
     printQRInTerminal: false,
     auth: {
       creds: state.creds,
-      keys: makeCacheableSignalKeyStore(state.keys, pino({ level: 'silent' })),
+      keys: makeCacheableSignalKeyStore(state.keys, pino({ level: process.env.BAILEYS_LOG_LEVEL || 'info' })),
     },
     browser: ['Ubuntu', 'Chrome', '20.0.04'],
     markOnlineOnConnect: false,
@@ -249,8 +249,11 @@ async function startPairingSession(sessionId, phone, mode, reconnectAttempts = 0
     pairingCodeInFlight = true
     pairingCodeAttempts += 1
     try {
-      await delay(1500)
-      if (session.paired || state.creds.registered || session.codeGenerated) return
+      await delay(2500)
+      // Do not ask a replaced/closed socket for a code. Its reconnect
+      // handler owns the next attempt and will create a fresh socket.
+      if (activeSessions.get(sessionId) !== session || session.paired ||
+          state.creds.registered || session.codeGenerated) return
       let code = await sock.requestPairingCode(phone)
       if (!code) throw new Error('WhatsApp returned an empty pairing code')
       code = code.match(/.{1,4}/g)?.join('-') || code
@@ -261,7 +264,9 @@ async function startPairingSession(sessionId, phone, mode, reconnectAttempts = 0
       sendToClients(sessionId, { code })
     } catch (err) {
       console.error(`[${sessionId}] Pairing-code attempt ${pairingCodeAttempts} failed: ${err?.message || 'unknown error'}`)
-      if (pairingCodeAttempts < 3 && !session.paired) {
+      const socketClosed = /connection closed|websocket.*closed/i.test(err?.message || '')
+      if (!socketClosed && pairingCodeAttempts < 3 &&
+          activeSessions.get(sessionId) === session && !session.paired) {
         pairingCodeInFlight = false
         setTimeout(requestPairingCode, 2000)
         return
@@ -409,6 +414,8 @@ async function startPairingSession(sessionId, phone, mode, reconnectAttempts = 0
 
     if (connection === 'close') {
       const status = lastDisconnect?.error?.output?.statusCode
+      const disconnectMessage = lastDisconnect?.error?.message || 'unknown'
+      console.error(`[${sessionId}] Socket closed: status=${status ?? 'none'} reason=${disconnectMessage}`)
 
       if (status === DisconnectReason.loggedOut) {
         sendToClients(sessionId, { error: 'Session logged out' })
