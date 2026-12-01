@@ -186,7 +186,7 @@ async function readAndHealCreds(credsPath, { maxWaitMs = 15000 } = {}) {
 }
 
 // ====================== CORE PAIRING ======================
-async function startPairingSession(sessionId, phone, mode) {
+async function startPairingSession(sessionId, phone, mode, reconnectAttempts = 0) {
   // mode: 'md' | 'max' | 'qr' | 'qr-max'
   const sessionDir = path.join(__dirname, 'sessions', sessionId)
   if (!fs.existsSync(sessionDir)) fs.mkdirSync(sessionDir, { recursive: true })
@@ -222,7 +222,7 @@ async function startPairingSession(sessionId, phone, mode) {
     pairingRequested: false,
     paired: false,
     codeGenerated: false,
-    reconnectAttempts: 0,
+    reconnectAttempts,
     maxReconnects: 5,
     cleanupTimer: null,
     mode,
@@ -423,7 +423,7 @@ async function startPairingSession(sessionId, phone, mode) {
         await delay(waitMs)
         try { sock.end() } catch (_) {}
         activeSessions.delete(sessionId)
-        startPairingSession(sessionId, phone, mode)
+        startPairingSession(sessionId, phone, mode, session.reconnectAttempts)
       } else {
         sendToClients(sessionId, { error: 'Max retries reached' })
         cleanupSession(sessionId)
