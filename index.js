@@ -51,7 +51,7 @@ app.use(express.static(path.join(__dirname, 'public')))
 let cachedWhatsAppWebVersion = null
 
 function parseWhatsAppVersion(value) {
-  const match = typeof value === 'string' ? value.match(/^2\\.3000\\.(\\d+)(?:-[a-z0-9.]+)?$/i) : null
+  const match = typeof value === 'string' ? value.match(/^2\.3000\.(\d+)(?:-[a-z0-9.]+)?$/i) : null
   if (!match) return null
   const revision = Number(match[1])
   return Number.isSafeInteger(revision) && revision > 0 ? [2, 3000, revision] : null
