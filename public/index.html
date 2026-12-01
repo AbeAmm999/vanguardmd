@@ -265,10 +265,12 @@
 
         sse = new EventSource(`/events?sessionId=${currentSessionId}`)
         sse.onmessage = (e) => {
-          const msg = JSON.parse(e.data)
+          let msg
+          try { msg = JSON.parse(e.data) } catch (_) { return }
           if (msg.error) {
             showLoader(false)
             generateButton.disabled = false
+            if (sse) { sse.close(); sse = null }
             showError(msg.error)
           } else if (msg.code) {
             showLoader(false)
@@ -277,6 +279,22 @@
             currentCode = msg.code
             document.getElementById('codeDisplay').textContent = msg.code
             document.getElementById('result').style.display = 'block'
+          } else if (msg.status === 'paired') {
+            showLoader(false)
+            generateButton.disabled = false
+            if (sse) { sse.close(); sse = null }
+            showError('✅ WhatsApp device linked successfully.')
+          } else if (msg.status === 'reconnecting') {
+            showLoader(true, 'WhatsApp connection interrupted. Reconnecting...')
+          }
+        }
+        sse.onerror = () => {
+          if (sse && sse.readyState === EventSource.CLOSED) {
+            showLoader(false)
+            generateButton.disabled = false
+            showError('Connection to the pairing server was lost. Please start a new request.')
+            sse.close()
+            sse = null
           }
         }
       } catch (err) {
