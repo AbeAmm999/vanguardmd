@@ -232,6 +232,7 @@ async function startPairingSession(sessionId, phone, mode, reconnectAttempts = 0
     qr: null,
     qrDataUrl: null,
     qrVersion: 0,
+    reconnecting: false,
   }
 
   activeSessions.set(sessionId, session)
@@ -272,6 +273,7 @@ async function startPairingSession(sessionId, phone, mode, reconnectAttempts = 0
   }
 
   sock.ev.on('connection.update', async (update) => {
+    if (activeSessions.get(sessionId) !== session) return
     const { connection, lastDisconnect, qr } = update
 
     if (!isQrMode(mode) && connection === 'connecting') {
@@ -416,14 +418,20 @@ async function startPairingSession(sessionId, phone, mode, reconnectAttempts = 0
 
       if (session.paired) return
 
+      if (session.reconnecting) return
       if (session.reconnectAttempts < session.maxReconnects) {
+        session.reconnecting = true
         session.reconnectAttempts++
         const waitMs = session.reconnectAttempts * 3000
         sendToClients(sessionId, { status: 'reconnecting', attempt: session.reconnectAttempts })
         await delay(waitMs)
+        if (activeSessions.get(sessionId) === session) activeSessions.delete(sessionId)
         try { sock.end() } catch (_) {}
-        activeSessions.delete(sessionId)
-        startPairingSession(sessionId, phone, mode, session.reconnectAttempts)
+        startPairingSession(sessionId, phone, mode, session.reconnectAttempts).catch(err => {
+          console.error(`[${sessionId}] Reconnect failed: ${err?.message || 'unknown error'}`)
+          sendToClients(sessionId, { error: 'WhatsApp connection could not be restored. Please start a new pairing request.' })
+          cleanupSession(sessionId)
+        })
       } else {
         sendToClients(sessionId, { error: 'Max retries reached' })
         cleanupSession(sessionId)
