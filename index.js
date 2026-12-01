@@ -55,8 +55,10 @@ async function fetchCurrentWhatsAppWebVersion() {
   })
   if (!response.ok) throw new Error(`WhatsApp sw.js returned HTTP ${response.status}`)
   const body = await response.text()
-  const match = body.match(/\\?"client_revision\\?":\s*(\d+)/)
-  if (!match?.[1]) throw new Error('Could not read client_revision from WhatsApp sw.js')
+  const markerIndex = body.indexOf('client_revision')
+  const colonIndex = markerIndex >= 0 ? body.indexOf(':', markerIndex) : -1
+  const revisionMatch = colonIndex >= 0 ? body.slice(colonIndex + 1).match(/[0-9]+/) : null
+  if (!revisionMatch?.[0]) throw new Error('Could not read client_revision from WhatsApp sw.js')
   const revision = Number(match[1])
   if (!Number.isSafeInteger(revision) || revision <= 0) throw new Error('Invalid WhatsApp Web revision')
   return [2, 3000, revision]
