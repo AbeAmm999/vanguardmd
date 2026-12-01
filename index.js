@@ -44,24 +44,38 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: '10kb' }))
 app.use(express.static(path.join(__dirname, 'public')))
 
-// Resolve the live WhatsApp Web client revision. Baileys' bundled
-// revision can lag behind WhatsApp and produce a 405 during registration.
+// Resolve the live WhatsApp Web revision, but never make pairing
+// depend on this endpoint being available. WhatsApp can rate-limit sw.js
+// (HTTP 429); keep the last good revision for this process and otherwise
+// let Baileys use its bundled default version.
+let cachedWhatsAppWebVersion = null
 async function fetchCurrentWhatsAppWebVersion() {
-  const response = await fetch('https://web.whatsapp.com/sw.js', {
-    headers: {
-      'sec-fetch-site': 'none',
-      'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-    },
-  })
-  if (!response.ok) throw new Error(`WhatsApp sw.js returned HTTP ${response.status}`)
-  const body = await response.text()
-  const markerIndex = body.indexOf('client_revision')
-  const colonIndex = markerIndex >= 0 ? body.indexOf(':', markerIndex) : -1
-  const revisionMatch = colonIndex >= 0 ? body.slice(colonIndex + 1).match(/[0-9]+/) : null
-  if (!revisionMatch?.[0]) throw new Error('Could not read client_revision from WhatsApp sw.js')
-  const revision = Number(revisionMatch[0])
-  if (!Number.isSafeInteger(revision) || revision <= 0) throw new Error('Invalid WhatsApp Web revision')
-  return [2, 3000, revision]
+  try {
+    const response = await fetch('https://web.whatsapp.com/sw.js', {
+      headers: {
+        'sec-fetch-site': 'none',
+        'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      },
+      signal: AbortSignal.timeout(8000),
+    })
+    if (!response.ok) throw new Error(`WhatsApp sw.js returned HTTP ${response.status}`)
+    const body = await response.text()
+    const markerIndex = body.indexOf('client_revision')
+    const colonIndex = markerIndex >= 0 ? body.indexOf(':', markerIndex) : -1
+    const revisionMatch = colonIndex >= 0 ? body.slice(colonIndex + 1).match(/[0-9]+/) : null
+    if (!revisionMatch?.[0]) throw new Error('Could not read client_revision from WhatsApp sw.js')
+    const revision = Number(revisionMatch[0])
+    if (!Number.isSafeInteger(revision) || revision <= 0) throw new Error('Invalid WhatsApp Web revision')
+    cachedWhatsAppWebVersion = [2, 3000, revision]
+    return cachedWhatsAppWebVersion
+  } catch (error) {
+    if (cachedWhatsAppWebVersion) {
+      console.warn(`WhatsApp Web version lookup failed (${error.message}); reusing cached version ${cachedWhatsAppWebVersion.join('.')}`)
+      return cachedWhatsAppWebVersion
+    }
+    console.warn(`WhatsApp Web version lookup failed (${error.message}); using Baileys bundled default version`)
+    return null
+  }
 }
 
 const activeSessions = new Map()
@@ -227,7 +241,7 @@ async function startPairingSession(sessionId, phone, mode, reconnectAttempts = 0
   const userJid = phone ? `${phone}@s.whatsapp.net` : null
 
   const sock = makeWASocket({
-    version,
+    ...(version ? { version } : {}),
     logger: pino({ level: process.env.BAILEYS_LOG_LEVEL || 'info' }),
     printQRInTerminal: false,
     auth: {
