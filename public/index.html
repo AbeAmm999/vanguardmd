@@ -160,7 +160,7 @@
     <!-- Pair code UI -->
     <div id="pairBlock">
       <input type="text" id="phone" placeholder="256745626308" required>
-      <button onclick="generatePairCode()">🔑 Generate Pair Code</button>
+      <button id="pairGenerateButton" onclick="generatePairCode()">🔑 Generate Pair Code</button>
     </div>
 
     <!-- QR UI -->
@@ -242,6 +242,9 @@
         return showError('Please enter a valid number (e.g. 256745626308)')
       }
 
+      const generateButton = document.getElementById('pairGenerateButton')
+      if (generateButton.disabled) return
+      generateButton.disabled = true
       hideAll()
       showLoader(true, 'Requesting pair code from WhatsApp...')
 
@@ -254,6 +257,7 @@
         const data = await res.json()
         if (!data.success) {
           showLoader(false)
+          generateButton.disabled = false
           return showError(data.error || 'Failed to start pairing')
         }
 
@@ -264,9 +268,12 @@
           const msg = JSON.parse(e.data)
           if (msg.error) {
             showLoader(false)
+            generateButton.disabled = false
             showError(msg.error)
           } else if (msg.code) {
             showLoader(false)
+            generateButton.disabled = false
+            document.getElementById('errorMsg').style.display = 'none'
             currentCode = msg.code
             document.getElementById('codeDisplay').textContent = msg.code
             document.getElementById('result').style.display = 'block'
@@ -274,6 +281,7 @@
         }
       } catch (err) {
         showLoader(false)
+        generateButton.disabled = false
         showError('Network error: ' + err.message)
       }
     }
