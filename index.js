@@ -23,7 +23,6 @@ const QRCode = require('qrcode')
 const {
   default: makeWASocket,
   useMultiFileAuthState,
-  fetchLatestBaileysVersion,
   DisconnectReason,
   delay,
   makeCacheableSignalKeyStore,
@@ -44,6 +43,24 @@ app.use((req, res, next) => {
 })
 app.use(express.json({ limit: '10kb' }))
 app.use(express.static(path.join(__dirname, 'public')))
+
+// Resolve the live WhatsApp Web client revision. Baileys' bundled
+// revision can lag behind WhatsApp and produce a 405 during registration.
+async function fetchCurrentWhatsAppWebVersion() {
+  const response = await fetch('https://web.whatsapp.com/sw.js', {
+    headers: {
+      'sec-fetch-site': 'none',
+      'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    },
+  })
+  if (!response.ok) throw new Error(`WhatsApp sw.js returned HTTP ${response.status}`)
+  const body = await response.text()
+  const match = body.match(/\\?"client_revision\\?":\\s*(\\d+)/)
+  if (!match?.[1]) throw new Error('Could not read client_revision from WhatsApp sw.js')
+  const revision = Number(match[1])
+  if (!Number.isSafeInteger(revision) || revision <= 0) throw new Error('Invalid WhatsApp Web revision')
+  return [2, 3000, revision]
+}
 
 const activeSessions = new Map()
 const sseClients = new Map()
@@ -192,9 +209,16 @@ async function startPairingSession(sessionId, phone, mode, reconnectAttempts = 0
   if (!fs.existsSync(sessionDir)) fs.mkdirSync(sessionDir, { recursive: true })
 
   const { state, saveCreds } = await useMultiFileAuthState(sessionDir)
-  // Pin the current WhatsApp Web protocol version from the upstream Baileys defaults.
-  // The bundled rc.9 default is stale and can trigger WhatsApp 405 Connection Failure.
-  const version = [2, 3000, 1043857760]
+  // Resolve the live revision for every new socket rather than pinning
+  // a static revision that may already have been rejected by WhatsApp.
+  let version
+  try {
+    version = await fetchCurrentWhatsAppWebVersion()
+    console.log(`[${sessionId}] Using live WhatsApp Web version ${version.join('.')}`)
+  } catch (error) {
+    console.error(`[${sessionId}] Could not fetch live WhatsApp Web version: ${error.message}`)
+    throw error
+  }
 
   console.log(`[${sessionId}] 🚀 Starting socket (${mode} mode)${phone ? ' +' + phone : ''}`)
 
