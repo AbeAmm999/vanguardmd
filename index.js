@@ -499,11 +499,26 @@ async function startPairingSession(sessionId, phone, mode, reconnectAttempts = 0
     }
 
     if (connection === 'close') {
-      const status = lastDisconnect?.error?.output?.statusCode
-      const disconnectMessage = lastDisconnect?.error?.message || 'unknown'
+      const closeError = lastDisconnect?.error
+      const status = closeError?.output?.statusCode ?? closeError?.statusCode
+      const disconnectMessage = closeError?.message || 'unknown'
       console.error(`[${sessionId}] Socket closed: status=${status ?? 'none'} reason=${disconnectMessage}`)
 
-      if (status === DisconnectReason.loggedOut) {
+      // 440 means another WhatsApp Web socket has replaced this one.
+      // Never start another pairing socket automatically on this status.
+      // If pairing already completed, leave the handoff result intact.
+      if (status === 440) {
+        console.error(`[${sessionId}] 440 connection conflict; automatic reconnect disabled`)
+        if (!session.paired) {
+          sendToClients(sessionId, {
+            error: 'WhatsApp connection conflict (440). Close other active sessions and start a fresh pairing request.'
+          })
+          cleanupSession(sessionId)
+        }
+        return
+      }
+
+      if (status === DisconnectReason.loggedOut || status === 401) {
         sendToClients(sessionId, { error: 'Session logged out' })
         cleanupSession(sessionId)
         return
