@@ -480,7 +480,21 @@ async function startPairingSession(sessionId, phone, mode, reconnectAttempts = 0
         }
       }
 
-      const cleanupDelay = isDmMode(mode) ? 10 * 60 * 1000 : 30 * 60 * 1000
+      // Credentials have been handed off. The pairing socket is temporary:
+      // keeping it online after export can replace the bot's own connection
+      // when it starts using the same WhatsApp account.
+      try {
+        sock.end(new Error('Pairing handoff complete; temporary socket released'))
+        session.socketReleased = true
+        console.log(`[${sessionId}] Temporary pairing socket released after credential handoff`)
+      } catch (releaseError) {
+        console.warn(`[${sessionId}] Could not release temporary socket cleanly: ${releaseError.message}`)
+      }
+
+      // Keep the in-memory result available briefly for browser polling.
+      // The WhatsApp socket is already closed; cleanup only removes the result
+      // and temporary files after the client has had time to retrieve it.
+      const cleanupDelay = 5 * 60 * 1000
       session.cleanupTimer = setTimeout(() => cleanupSession(sessionId), cleanupDelay)
     }
 
