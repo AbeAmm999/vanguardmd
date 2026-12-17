@@ -159,7 +159,9 @@
 
     <!-- Pair code UI -->
     <div id="pairBlock">
-      <input type="text" id="phone" placeholder="256745626308" required>
+      <label for="phone" style="display:block;text-align:left;color:#444;font-size:14px;font-weight:600;margin:0 0 8px;">WhatsApp number with country code</label>
+      <input type="tel" id="phone" inputmode="numeric" autocomplete="tel" placeholder="673XXXXXXXX" maxlength="15" required>
+      <small style="display:block;color:#666;margin:-10px 0 18px;line-height:1.5;">Brunei example: 673 followed by your mobile number. Enter digits only, without + or spaces. Make sure this is the same WhatsApp number you are linking.</small>
       <button id="pairGenerateButton" onclick="generatePairCode()">🔑 Generate Pair Code</button>
     </div>
 
@@ -177,10 +179,11 @@
 
     <!-- Pair code result -->
     <div id="result" style="display:none;">
-      <div class="code-box" id="codeDisplay">••••-••••-••••</div>
+      <small id="pairNumberDisplay" style="display:block;color:#555;font-weight:600;">Pairing number: +</small>
+      <div class="code-box" id="codeDisplay">••••-••••</div>
       <button class="copy-btn" onclick="copyCode()">📋 Copy Code</button>
       <small style="color:#555; display:block; margin-top:15px;">
-        WhatsApp → Linked Devices → Link with phone number
+        WhatsApp → Linked Devices → Link with phone number. Enter the code promptly; if it expires, generate a new one.
       </small>
     </div>
 
@@ -238,8 +241,8 @@
     // ───── Pair code flow ─────
     async function generatePairCode() {
       const phone = document.getElementById('phone').value.trim()
-      if (!phone || phone.length < 9) {
-        return showError('Please enter a valid number (e.g. 256745626308)')
+      if (!/^\d{9,15}$/.test(phone)) {
+        return showError('Enter 9–15 digits including your country code. For Brunei, start with 673.')
       }
 
       const generateButton = document.getElementById('pairGenerateButton')
@@ -262,6 +265,7 @@
         }
 
         currentSessionId = data.sessionId
+        document.getElementById('pairNumberDisplay').textContent = 'Pairing number: +' + phone
 
         sse = new EventSource(`/events?sessionId=${currentSessionId}`)
         sse.onmessage = (e) => {
