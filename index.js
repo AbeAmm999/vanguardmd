@@ -111,6 +111,8 @@ const activeSessions = new Map()
 const sseClients = new Map()
 const generationRequests = new Map()
 const pendingSessions = new Set()
+const sessionErrors = new Map()
+const SESSION_ERROR_TTL_MS = 10 * 60 * 1000
 const MAX_ACTIVE_SESSIONS = 20
 const GENERATION_LIMIT = 8
 const GENERATION_WINDOW_MS = 60 * 1000
@@ -129,6 +131,17 @@ function allowGeneration(req, res, next) {
   if (activeSessions.size + pendingSessions.size >= MAX_ACTIVE_SESSIONS) return res.status(503).json({ error: 'Pairing capacity is temporarily full. Please try again later.' })
   next()
 }
+function rememberSessionError(sessionId, message) {
+  const now = Date.now()
+  for (const [id, entry] of sessionErrors) {
+    if (entry.expiresAt <= now) sessionErrors.delete(id)
+  }
+  sessionErrors.set(sessionId, {
+    message: String(message || 'Pairing session failed').slice(0, 400),
+    expiresAt: now + SESSION_ERROR_TTL_MS,
+  })
+}
+
 function newSessionId(prefix) { return `${prefix}-${crypto.randomBytes(32).toString('hex')}` }
 function validSessionId(value) { return typeof value === 'string' && /^(pair|pairmax|pairqr|pairqrmax)-[a-f0-9]{64}$/.test(value) }
 
@@ -300,6 +313,7 @@ async function startPairingSession(sessionId, phone, mode, reconnectAttempts = 0
     mode,
     credsReady: false,
     code: null,
+    error: null,
     credsBuffer: null,
     qr: null,
     qrDataUrl: null,
@@ -343,7 +357,9 @@ async function startPairingSession(sessionId, phone, mode, reconnectAttempts = 0
         setTimeout(requestPairingCode, 2000)
         return
       }
-      sendToClients(sessionId, { error: 'WhatsApp could not generate a pairing code. Check the number including country code and try again.' })
+      session.error = 'WhatsApp could not generate a pairing code. Check the number including country code, wait before retrying, and request a fresh code.'
+      rememberSessionError(sessionId, session.error)
+      sendToClients(sessionId, { error: session.error })
     } finally {
       if (pairingCodeAttempts >= 3 || session.codeGenerated) pairingCodeInFlight = false
     }
@@ -353,7 +369,9 @@ async function startPairingSession(sessionId, phone, mode, reconnectAttempts = 0
     if (activeSessions.get(sessionId) !== session) return
     const { connection, lastDisconnect, qr } = update
 
-    if (!isQrMode(mode) && connection === 'connecting') {
+    // Use either supported pairing-ready signal. The request helper has
+    // in-flight guards, so connecting + QR cannot issue duplicate codes.
+    if (!isQrMode(mode) && (connection === 'connecting' || !!qr)) {
       requestPairingCode()
     }
 
@@ -570,7 +588,9 @@ app.post('/generate', allowGeneration, async (req, res) => {
   res.json({ success: true, sessionId })
   startPairingSession(sessionId, phone, 'md').catch(err => {
     pendingSessions.delete(sessionId)
-    sendToClients(sessionId, { error: 'Internal error' })
+    const message = `Could not start pairing session: ${err?.message || 'internal error'}`
+    rememberSessionError(sessionId, message)
+    sendToClients(sessionId, { error: message })
     cleanupSession(sessionId)
   })
 })
@@ -584,7 +604,9 @@ app.post('/generate-max', allowGeneration, async (req, res) => {
   res.json({ success: true, sessionId })
   startPairingSession(sessionId, phone, 'max').catch(err => {
     pendingSessions.delete(sessionId)
-    sendToClients(sessionId, { error: 'Internal error' })
+    const message = `Could not start pairing session: ${err?.message || 'internal error'}`
+    rememberSessionError(sessionId, message)
+    sendToClients(sessionId, { error: message })
     cleanupSession(sessionId)
   })
 })
@@ -616,8 +638,16 @@ app.post('/generate-qr-max', allowGeneration, async (req, res) => {
 // Pairing code polling
 app.get('/getcode/:sessionId', (req, res) => {
   if (!validSessionId(req.params.sessionId)) return res.status(404).json({ error: 'Session not found' })
+  const rememberedError = sessionErrors.get(req.params.sessionId)
+  if (rememberedError) {
+    if (rememberedError.expiresAt > Date.now()) {
+      return res.status(502).json({ error: rememberedError.message })
+    }
+    sessionErrors.delete(req.params.sessionId)
+  }
   const session = activeSessions.get(req.params.sessionId)
-  if (!session) return res.status(404).json({ error: 'Session not found' })
+  if (!session) return res.status(404).json({ error: 'Pairing session not found or expired. Generate a new code.' })
+  if (session.error) return res.status(502).json({ error: session.error })
 
   if (session.code) {
     return res.json({ code: session.code })
